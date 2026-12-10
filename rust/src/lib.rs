@@ -94,8 +94,13 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
     let min_tile = (hu / 28).max(16);
     let max_tile = ((roi_y1 - roi_y0) * 45 / 100).max(min_tile + 10);
 
-    let tile_w_f = estimate_grid_period_f32(&edge_x, min_tile, max_tile).unwrap_or(60.0);
-    let tile_h_f = estimate_grid_period_f32(&edge_y, min_tile, max_tile).unwrap_or(tile_w_f);
+    let mut tile_w_f = estimate_grid_period_f32(&edge_x, min_tile, max_tile).unwrap_or(60.0);
+    let mut tile_h_f = estimate_grid_period_f32(&edge_y, min_tile, max_tile).unwrap_or(tile_w_f);
+    if tile_w_f < tile_h_f * 0.65 {
+        tile_w_f *= 2.0;
+    } else if tile_h_f < tile_w_f * 0.65 {
+        tile_h_f *= 2.0;
+    }
     let tile_w_bins = (tile_w_f.round() as usize).max(8);
     let tile_h_bins = (tile_h_f.round() as usize).max(8);
 

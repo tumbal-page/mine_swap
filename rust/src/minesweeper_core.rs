@@ -344,15 +344,18 @@ pub fn estimate_grid_period_f32(
         return None;
     }
 
+    let mean = edge_profile.iter().sum::<f32>() / edge_profile.len() as f32;
+    let centered: Vec<f32> = edge_profile.iter().map(|&v| v - mean).collect();
+
     let mut scores = vec![f32::NEG_INFINITY; max_tile_px + 1];
     let mut best_p = min_tile_px;
     let mut best_s = f32::NEG_INFINITY;
 
     for period in min_tile_px..=max_tile_px {
-        let len = edge_profile.len() - period;
+        let len = centered.len() - period;
         let mut score = 0.0f32;
         for i in 0..len {
-            score += edge_profile[i] * edge_profile[i + period];
+            score += centered[i] * centered[i + period];
         }
         score /= len as f32;
         scores[period] = score;
@@ -375,7 +378,7 @@ pub fn estimate_grid_period_f32(
                     local_p = p;
                 }
             }
-            if local_s >= best_s * 0.78 {
+            if local_s > 0.0 && local_s >= best_s * 0.78 {
                 best_p = local_p;
                 break;
             }
