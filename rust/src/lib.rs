@@ -30,11 +30,11 @@ pub extern "system" fn Java_com_sw_overlay_NativeSolver_analyzeFrame<'local>(
 
     let ptr = match env.get_direct_buffer_address(&buffer) {
         Ok(p) => p,
-        Err(_) => return empty(),
+        Err(_) => return empty(&env),
     };
     let cap = match env.get_direct_buffer_capacity(&buffer) {
         Ok(c) => c,
-        Err(_) => return empty(),
+        Err(_) => return empty(&env),
     };
 
     let wu = width as usize;
@@ -181,7 +181,7 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
                 }
             }
 
-            if total == 0 || sky_or_black * 100 / total > 25 || lums_scratch.is_empty() {
+            if total == 0 || sky_or_black * 100 / total > 25 || lums_scratch.is_empty(&env) {
                 continue;
             }
 
