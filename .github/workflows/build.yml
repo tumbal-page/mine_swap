@@ -42,17 +42,29 @@ jobs:
         run: |
           cargo ndk -t arm64-v8a -o ../android/app/src/main/jniLibs build --release
 
+      - name: Decode Release Keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/release.keystore
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        env:
+          KEYSTORE_FILE: ${{ github.workspace }}/android/app/release.keystore
+          KEYSTORE_PASS: ${{ secrets.PASS }}
+          KEY_ALIAS: ${{ secrets.ALIAS }}
+        run: gradle assembleRelease --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sw-overlay-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: sw-overlay-apk
+          path: android/app/build/outputs/apk/release/app-release.apk

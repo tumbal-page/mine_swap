@@ -104,9 +104,19 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
     let tile_w_bins = (tile_w_f.round() as usize).max(8);
     let tile_h_bins = (tile_h_f.round() as usize).max(8);
 
+    let mut fx_edge = vec![0.0f32; tile_w_bins];
+    let mut fy_edge = vec![0.0f32; tile_h_bins];
+    for (i, &v) in edge_x.iter().enumerate() {
+        let bx = (((roi_x0 + i) as f32) % tile_w_f) as usize % tile_w_bins;
+        fx_edge[bx] += v;
+    }
+    for (i, &v) in edge_y.iter().enumerate() {
+        let by = (((roi_y0 + i) as f32) % tile_h_f) as usize % tile_h_bins;
+        fy_edge[by] += v;
+    }
+
     let mut hx = vec![0.0f32; tile_w_bins];
     let mut hy = vec![0.0f32; tile_h_bins];
-
     for y in roi_y0..roi_y1 {
         for x in roi_x0..roi_x1 {
             let p = px(pixels, stride, x, y);
@@ -123,18 +133,22 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
         }
     }
 
-    let off_x = hx
-        .iter()
-        .enumerate()
-        .min_by(|a, b| a.1.total_cmp(b.1))
-        .map(|(i, _)| i as f32)
-        .unwrap_or(0.0);
-    let off_y = hy
-        .iter()
-        .enumerate()
-        .min_by(|a, b| a.1.total_cmp(b.1))
-        .map(|(i, _)| i as f32)
-        .unwrap_or(0.0);
+    let mut hx_s = hx.clone();
+    hx_s.sort_unstable_by(|a, b| a.total_cmp(b));
+    let med_x = hx_s[hx_s.len() / 2];
+
+    let mut hy_s = hy.clone();
+    hy_s.sort_unstable_by(|a, b| a.total_cmp(b));
+    let med_y = hy_s[hy_s.len() / 2];
+
+    let off_x = (0..tile_w_bins)
+        .filter(|&i| hx[i] <= med_x)
+        .max_by(|&a, &b| fx_edge[a].total_cmp(&fx_edge[b]))
+        .unwrap_or(0) as f32;
+    let off_y = (0..tile_h_bins)
+        .filter(|&i| hy[i] <= med_y)
+        .max_by(|&a, &b| fy_edge[a].total_cmp(&fy_edge[b]))
+        .unwrap_or(0) as f32;
 
     let cols = ((wu as f32 - off_x) / tile_w_f).max(0.0) as usize;
     let rows = ((hu as f32 - off_y) / tile_h_f).max(0.0) as usize;
