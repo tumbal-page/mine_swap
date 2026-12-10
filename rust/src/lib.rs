@@ -298,7 +298,7 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
         board.set((rc.col as i32, rc.row as i32), cell);
     }
 
-    let verdicts = board.solve(24);
+    let verdicts = board.solve(30);
     let mut result = Vec::with_capacity(verdicts.len() * 5);
 
     for (&(cx, cy), &verdict) in &verdicts {

@@ -62,17 +62,17 @@ impl WorldBoard {
         let mut known_safe: HashSet<Coord> = HashSet::new();
         let mut known_mine: HashSet<Coord> = HashSet::new();
 
-        // 1) Fast pass (aturan 100% langsung: rem == 0 atau rem == unknowns.len()).
+        // 1) Fixpoint: aturan langsung (rem == 0 -> safe, rem == unknowns -> mine,
+        //    termasuk Number(0)) plus aturan subset antar constraint
+        //    (C1 subset C2: target2-target1 == |C2\C1| -> mine, == 0 -> safe).
         loop {
             let mut changed = false;
+
+            let mut cons: Vec<(Vec<Coord>, i32)> = Vec::new();
             for (&coord, &cell) in &self.cells {
                 let Cell::Number(target) = cell else { continue };
-                if target == 0 {
-                    continue;
-                }
-                let mut mines = 0u8;
+                let mut mines = 0i32;
                 let mut unknowns = Vec::with_capacity(8);
-
                 for nb in neighbors8(coord) {
                     if known_mine.contains(&nb) {
                         mines += 1;
@@ -86,21 +86,22 @@ impl WorldBoard {
                         }
                     }
                 }
-
-                if unknowns.is_empty() || mines > target {
+                if unknowns.is_empty() || mines > target as i32 {
                     continue;
                 }
+                cons.push((unknowns, target as i32 - mines));
+            }
 
-                let rem = (target - mines) as usize;
-                if rem == 0 {
-                    for u in unknowns {
+            for (unknowns, rem) in &cons {
+                if *rem == 0 {
+                    for &u in unknowns {
                         if known_safe.insert(u) {
                             verdicts.insert(u, TileVerdict::Safe);
                             changed = true;
                         }
                     }
-                } else if rem == unknowns.len() {
-                    for u in unknowns {
+                } else if *rem == unknowns.len() as i32 {
+                    for &u in unknowns {
                         if known_mine.insert(u) {
                             verdicts.insert(u, TileVerdict::Mine);
                             changed = true;
@@ -108,6 +109,43 @@ impl WorldBoard {
                     }
                 }
             }
+
+            'subset: for i in 0..cons.len() {
+                for j in 0..cons.len() {
+                    if i == j {
+                        continue;
+                    }
+                    let (a_vars, a_t) = &cons[i];
+                    let (b_vars, b_t) = &cons[j];
+                    if a_vars.len() >= b_vars.len() || !a_vars.iter().all(|v| b_vars.contains(v)) {
+                        continue;
+                    }
+                    let d = b_t - a_t;
+                    let mark_mine = d == (b_vars.len() - a_vars.len()) as i32;
+                    let mark_safe = d == 0;
+                    if !mark_mine && !mark_safe {
+                        continue;
+                    }
+                    for &v in b_vars {
+                        if a_vars.contains(&v) {
+                            continue;
+                        }
+                        if mark_mine {
+                            if known_mine.insert(v) {
+                                verdicts.insert(v, TileVerdict::Mine);
+                                changed = true;
+                            }
+                        } else if known_safe.insert(v) {
+                            verdicts.insert(v, TileVerdict::Safe);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        break 'subset;
+                    }
+                }
+            }
+
             if !changed {
                 break;
             }
@@ -204,24 +242,7 @@ impl WorldBoard {
                 }
             }
 
-            if comp_vars.len() > max_exact_vars {
-                for &v in &comp_vars {
-                    let mut sum_ratio = 0.0f32;
-                    let mut count = 0.0f32;
-                    for &c_idx in &var_constraints[v] {
-                        let c = &constraints[c_idx];
-                        sum_ratio += c.target as f32 / c.vars.len() as f32;
-                        count += 1.0;
-                    }
-                    let prob = if count > 0.0 {
-                        (sum_ratio / count).clamp(0.01, 0.99)
-                    } else {
-                        0.5
-                    };
-                    verdicts.insert(idx_to_var[v], TileVerdict::Uncertain { mine_prob: prob });
-                }
-                continue;
-            }
+            let mut use_heuristic = comp_vars.len() > max_exact_vars;
 
             let mut local_map: HashMap<usize, usize> = HashMap::with_capacity(comp_vars.len());
             for (local_i, &global_v) in comp_vars.iter().enumerate() {
@@ -245,6 +266,8 @@ impl WorldBoard {
             let mut mine_hits = vec![0u64; n];
             let mut total_solutions = 0u64;
 
+            // Backtracking eksak dengan node budget; kalau budget habis,
+            // komponen ini jatuh ke heuristik agar waktu scan tetap terkendali.
             fn dfs(
                 depth: usize,
                 n: usize,
@@ -253,7 +276,12 @@ impl WorldBoard {
                 local_var_to_cons: &[Vec<usize>],
                 mine_hits: &mut [u64],
                 total_solutions: &mut u64,
-            ) {
+                budget: &mut u64,
+            ) -> bool {
+                if *budget == 0 {
+                    return false;
+                }
+                *budget -= 1;
                 if depth == n {
                     *total_solutions += 1;
                     for i in 0..n {
@@ -261,7 +289,7 @@ impl WorldBoard {
                             mine_hits[i] += 1;
                         }
                     }
-                    return;
+                    return true;
                 }
 
                 for val in [0i8, 1i8] {
@@ -285,30 +313,46 @@ impl WorldBoard {
                         }
                     }
 
-                    if valid {
-                        dfs(
-                            depth + 1,
-                            n,
-                            assign,
-                            local_cons,
-                            local_var_to_cons,
-                            mine_hits,
-                            total_solutions,
-                        );
+                    if valid && !dfs(depth + 1, n, assign, local_cons, local_var_to_cons, mine_hits, total_solutions, budget) {
+                        return false;
                     }
                 }
                 assign[depth] = -1;
+                true
             }
 
-            dfs(
-                0,
-                n,
-                &mut assign,
-                &local_cons,
-                &local_var_to_cons,
-                &mut mine_hits,
-                &mut total_solutions,
-            );
+            if !use_heuristic {
+                let mut budget = 2_000_000u64;
+                use_heuristic = !dfs(
+                    0,
+                    n,
+                    &mut assign,
+                    &local_cons,
+                    &local_var_to_cons,
+                    &mut mine_hits,
+                    &mut total_solutions,
+                    &mut budget,
+                );
+            }
+
+            if use_heuristic {
+                for &v in &comp_vars {
+                    let mut sum_ratio = 0.0f32;
+                    let mut count = 0.0f32;
+                    for &c_idx in &var_constraints[v] {
+                        let c = &constraints[c_idx];
+                        sum_ratio += c.target as f32 / c.vars.len() as f32;
+                        count += 1.0;
+                    }
+                    let prob = if count > 0.0 {
+                        (sum_ratio / count).clamp(0.01, 0.99)
+                    } else {
+                        0.5
+                    };
+                    verdicts.insert(idx_to_var[v], TileVerdict::Uncertain { mine_prob: prob });
+                }
+                continue;
+            }
 
             if total_solutions > 0 {
                 for (local_i, &global_v) in comp_vars.iter().enumerate() {
@@ -358,6 +402,138 @@ mod tests {
         let verdicts = b.solve(24);
         assert!(!verdicts.is_empty());
         assert!(verdicts.keys().all(|&c| b.is_frontier_unknown(c)));
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+    }
+
+    /// solve() harus sama persis dengan enumerasi brute-force pada board acak
+    /// yang konsisten (dibangkitkan dari penempatan mine acak).
+    #[test]
+    fn solve_matches_brute_force_on_random_boards() {
+        let mut rng = Rng(0x12345678);
+        let (w, h) = (4i32, 4i32);
+        for trial in 0..300 {
+            let mut mines = vec![false; (w * h) as usize];
+            for m in mines.iter_mut() {
+                *m = rng.next() % 100 < 25;
+            }
+            let num = |x: i32, y: i32| -> i32 {
+                let mut c = 0;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let (nx, ny) = (x + dx, y + dy);
+                        if nx >= 0 && nx < w && ny >= 0 && ny < h && mines[(ny * w + nx) as usize] {
+                            c += 1;
+                        }
+                    }
+                }
+                c
+            };
+            let mut b = WorldBoard::new();
+            for y in 0..h {
+                for x in 0..w {
+                    let i = (y * w + x) as usize;
+                    let r = rng.next() % 100;
+                    if mines[i] {
+                        b.set((x, y), if r < 50 { Cell::Flag } else { Cell::Unknown });
+                    } else {
+                        b.set((x, y), if r < 50 { Cell::Number(num(x, y) as u8) } else { Cell::Unknown });
+                    }
+                }
+            }
+
+            let mut var_list: Vec<Coord> = Vec::new();
+            let mut cons: Vec<(Vec<usize>, i32)> = Vec::new();
+            for y in 0..h {
+                for x in 0..w {
+                    if let Some(Cell::Number(n)) = b.get((x, y)) {
+                        let mut flags = 0i32;
+                        let mut unk = Vec::new();
+                        for dx in -1..=1 {
+                            for dy in -1..=1 {
+                                if dx == 0 && dy == 0 {
+                                    continue;
+                                }
+                                match b.get((x + dx, y + dy)) {
+                                    Some(Cell::Flag) => flags += 1,
+                                    Some(Cell::Unknown) => unk.push((x + dx, y + dy)),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        let t = n as i32 - flags;
+                        if t < 0 || unk.is_empty() {
+                            continue;
+                        }
+                        let mut idxs = Vec::new();
+                        for u in unk {
+                            if !var_list.contains(&u) {
+                                var_list.push(u);
+                            }
+                            idxs.push(var_list.iter().position(|v| *v == u).unwrap());
+                        }
+                        cons.push((idxs, t));
+                    }
+                }
+            }
+            let k = var_list.len();
+            if k > 16 || cons.is_empty() {
+                continue;
+            }
+            let mut hits = vec![0u64; k];
+            let mut total = 0u64;
+            for mask in 0..(1u64 << k) {
+                let ok = cons.iter().all(|(vars, t)| {
+                    vars.iter().filter(|&&v| (mask >> v) & 1 == 1).count() as i32 == *t
+                });
+                if ok {
+                    total += 1;
+                    for v in 0..k {
+                        if (mask >> v) & 1 == 1 {
+                            hits[v] += 1;
+                        }
+                    }
+                }
+            }
+            if total == 0 {
+                continue;
+            }
+
+            let verdicts = b.solve(30);
+            assert_eq!(verdicts.len(), var_list.len(), "trial {trial}");
+            for (v, &coord) in var_list.iter().enumerate() {
+                let expected = if hits[v] == 0 {
+                    TileVerdict::Safe
+                } else if hits[v] == total {
+                    TileVerdict::Mine
+                } else {
+                    TileVerdict::Uncertain {
+                        mine_prob: hits[v] as f32 / total as f32,
+                    }
+                };
+                match (verdicts.get(&coord), expected) {
+                    (Some(TileVerdict::Safe), TileVerdict::Safe)
+                    | (Some(TileVerdict::Mine), TileVerdict::Mine) => {}
+                    (Some(TileVerdict::Uncertain { mine_prob: p1 }), TileVerdict::Uncertain { mine_prob: p2 }) => {
+                        assert!((p1 - p2).abs() < 1e-6, "trial {trial} coord {coord:?} prob {p1} vs {p2}")
+                    }
+                    (got, exp) => panic!("trial {trial} coord {coord:?} got {got:?} expected {exp:?}"),
+                }
+            }
+        }
     }
 }
 
