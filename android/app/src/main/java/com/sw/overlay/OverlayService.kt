@@ -83,7 +83,13 @@ class OverlayService : Service() {
 
         if (code == Activity.RESULT_OK && data != null && projection == null) {
             val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection = mgr.getMediaProjection(code, data)
+            projection = mgr.getMediaProjection(code, data)?.apply {
+                registerCallback(object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        stopSelf()
+                    }
+                }, workerHandler)
+            }
             startCapture()
         }
         return START_NOT_STICKY
@@ -184,6 +190,16 @@ class OverlayService : Service() {
         }
 
         wm.addView(bubbleLayout, params)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (projection != null) {
+            virtualDisplay?.release()
+            imageReader?.close()
+            overlayView.clear()
+            startCapture()
+        }
     }
 
     private fun startCapture() {
