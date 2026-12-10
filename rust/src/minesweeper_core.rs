@@ -43,6 +43,18 @@ impl WorldBoard {
         self.cells.keys().copied()
     }
 
+    /// True only for covered (Unknown) tiles directly adjacent (8-neighborhood,
+    /// the same adjacency a revealed number counts) to at least one revealed
+    /// number 1..=8. Tiles two or more steps away from any number never qualify.
+    pub fn is_frontier_unknown(&self, coord: Coord) -> bool {
+        if self.get(coord) != Some(Cell::Unknown) {
+            return false;
+        }
+        neighbors8(coord)
+            .iter()
+            .any(|&nb| matches!(self.get(nb), Some(Cell::Number(n)) if n >= 1))
+    }
+
     /// Jalankan exact CSP + probability solver.
     /// Constraint yang rusak/tertutup avatar dilewati satu per satu tanpa membuang seluruh komponen.
     pub fn solve(&self, max_exact_vars: usize) -> HashMap<Coord, TileVerdict> {
@@ -317,6 +329,35 @@ impl WorldBoard {
         }
 
         verdicts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frontier_only_covers_unknown_tiles_adjacent_to_numbers() {
+        let mut b = WorldBoard::new();
+        b.set((1, 1), Cell::Number(2));
+        b.set((0, 0), Cell::Unknown); // adjacent (diagonal counts, like the number itself)
+        b.set((2, 2), Cell::Unknown); // adjacent
+        b.set((3, 3), Cell::Unknown); // two steps away from the number -> not frontier
+        b.set((0, 1), Cell::Number(0)); // revealed blank is not a constraint
+        b.set((5, 5), Cell::Unknown); // isolated unknown -> not frontier
+        b.set((9, 9), Cell::Flag);
+
+        assert!(b.is_frontier_unknown((0, 0)));
+        assert!(b.is_frontier_unknown((2, 2)));
+        assert!(!b.is_frontier_unknown((3, 3)));
+        assert!(!b.is_frontier_unknown((5, 5)));
+        assert!(!b.is_frontier_unknown((1, 1)));
+        assert!(!b.is_frontier_unknown((0, 1)));
+        assert!(!b.is_frontier_unknown((9, 9)));
+
+        let verdicts = b.solve(24);
+        assert!(!verdicts.is_empty());
+        assert!(verdicts.keys().all(|&c| b.is_frontier_unknown(c)));
     }
 }
 

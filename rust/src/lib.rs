@@ -104,15 +104,20 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
     let tile_w_bins = (tile_w_f.round() as usize).max(8);
     let tile_h_bins = (tile_h_f.round() as usize).max(8);
 
+    // Map an absolute pixel position to a phase bin proportionally, so phases
+    // in [bins, period) no longer wrap into bin 0.
+    let bin_of = |pos: f32, period: f32, bins: usize| -> usize {
+        let phase = pos % period;
+        (((phase / period) * bins as f32) as usize).min(bins - 1)
+    };
+
     let mut fx_edge = vec![0.0f32; tile_w_bins];
     let mut fy_edge = vec![0.0f32; tile_h_bins];
     for (i, &v) in edge_x.iter().enumerate() {
-        let bx = (((roi_x0 + i) as f32) % tile_w_f) as usize % tile_w_bins;
-        fx_edge[bx] += v;
+        fx_edge[bin_of((roi_x0 + i) as f32, tile_w_f, tile_w_bins)] += v;
     }
     for (i, &v) in edge_y.iter().enumerate() {
-        let by = (((roi_y0 + i) as f32) % tile_h_f) as usize % tile_h_bins;
-        fy_edge[by] += v;
+        fy_edge[bin_of((roi_y0 + i) as f32, tile_h_f, tile_h_bins)] += v;
     }
 
     let mut hx = vec![0.0f32; tile_w_bins];
@@ -125,10 +130,8 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
             }
             let sat = pixel_sat(p);
             if sat > 32 {
-                let bx = ((x as f32) % tile_w_f) as usize % tile_w_bins;
-                let by = ((y as f32) % tile_h_f) as usize % tile_h_bins;
-                hx[bx] += sat as f32;
-                hy[by] += sat as f32;
+                hx[bin_of(x as f32, tile_w_f, tile_w_bins)] += sat as f32;
+                hy[bin_of(y as f32, tile_h_f, tile_h_bins)] += sat as f32;
             }
         }
     }
@@ -141,20 +144,35 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
     hy_s.sort_unstable_by(|a, b| a.total_cmp(b));
     let med_y = hy_s[hy_s.len() / 2];
 
-    let off_x = (0..tile_w_bins)
+    fn refine_peak(hist: &[f32], peak: usize) -> f32 {
+        if peak > 0 && peak + 1 < hist.len() {
+            let (l, c, r) = (hist[peak - 1], hist[peak], hist[peak + 1]);
+            let denom = l - 2.0 * c + r;
+            if denom.abs() > 1e-6 {
+                return peak as f32 + (0.5 * (l - r) / denom).clamp(-0.5, 0.5);
+            }
+        }
+        peak as f32
+    }
+
+    let peak_x = (0..tile_w_bins)
         .filter(|&i| hx[i] <= med_x)
         .max_by(|&a, &b| fx_edge[a].total_cmp(&fx_edge[b]))
-        .unwrap_or(0) as f32;
-    let off_y = (0..tile_h_bins)
+        .unwrap_or(0);
+    let peak_y = (0..tile_h_bins)
         .filter(|&i| hy[i] <= med_y)
         .max_by(|&a, &b| fy_edge[a].total_cmp(&fy_edge[b]))
-        .unwrap_or(0) as f32;
+        .unwrap_or(0);
+    // Convert the edge-phase bin back to a sub-pixel offset in capture pixels.
+    let off_x = refine_peak(&fx_edge, peak_x) / tile_w_bins as f32 * tile_w_f;
+    let off_y = refine_peak(&fy_edge, peak_y) / tile_h_bins as f32 * tile_h_f;
 
-    let cols = ((wu as f32 - off_x) / tile_w_f).max(0.0) as usize;
-    let rows = ((hu as f32 - off_y) / tile_h_f).max(0.0) as usize;
     let hud_top = hu * 15 / 100;
     let hud_bottom = hu * 84 / 100;
     let max_x = wu * 82 / 100;
+    // Only emit tiles that fit inside the calibrated region.
+    let cols = (((max_x as f32 - off_x) / tile_w_f).max(0.0)) as usize;
+    let rows = (((hud_bottom as f32 - off_y) / tile_h_f).max(0.0)) as usize;
 
     let mut raw_cells: Vec<RawCell> = Vec::with_capacity(cols * rows);
     let mut opened_lumas: Vec<f32> = Vec::new();
@@ -261,6 +279,11 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
     let mut result = Vec::with_capacity(verdicts.len() * 5);
 
     for (&(cx, cy), &verdict) in &verdicts {
+        // Only covered tiles directly adjacent to a revealed number are ever
+        // drawn; anything else (open tiles, flags, tiles 2+ away) is skipped.
+        if !board.is_frontier_unknown((cx, cy)) {
+            continue;
+        }
         let x0 = off_x + cx as f32 * tile_w_f;
         let y0 = off_y + cy as f32 * tile_h_f;
         let code = match verdict {

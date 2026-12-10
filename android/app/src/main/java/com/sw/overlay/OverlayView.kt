@@ -51,13 +51,14 @@ class OverlayView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val pad = 4f
         var i = 0
-        while (i + 4 < boxes.size) {
-            val l = boxes[i] * scaleX + pad
-            val t = boxes[i + 1] * scaleY + pad
-            val r = boxes[i] * scaleX + boxes[i + 2] * scaleX - pad
-            val b = boxes[i + 1] * scaleY + boxes[i + 3] * scaleY - pad
+        while (i + 5 <= boxes.size) {
+            // Rect is exactly the tile bounds; STROKE paints are centered on the
+            // path, so the border lands precisely on the game tile edges.
+            val l = boxes[i] * scaleX
+            val t = boxes[i + 1] * scaleY
+            val r = boxes[i] * scaleX + boxes[i + 2] * scaleX
+            val b = boxes[i + 1] * scaleY + boxes[i + 3] * scaleY
             val code = boxes[i + 4]
 
             when {
