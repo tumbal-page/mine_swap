@@ -63,6 +63,25 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
         [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
     }
 
+    // Mask out our own overlay strokes (green/red/yellow) if the capture
+    // includes them, otherwise they create fake edges and a feedback loop
+    // that drags the boxes away from the real tile borders.
+    let mut cleaned;
+    let pixels: &[u8] = if pixels.chunks_exact(4).any(|p| is_overlay_stroke(p[0], p[1], p[2])) {
+        cleaned = pixels.to_vec();
+        for p in cleaned.chunks_exact_mut(4) {
+            if is_overlay_stroke(p[0], p[1], p[2]) {
+                p[0] = 100;
+                p[1] = 150;
+                p[2] = 220;
+                p[3] = 255;
+            }
+        }
+        &cleaned
+    } else {
+        pixels
+    };
+
     let roi_x0 = wu * 10 / 100;
     let roi_x1 = wu * 82 / 100;
     let roi_y0 = hu * 12 / 100;
@@ -344,6 +363,14 @@ fn pixel_sat(p: [u8; 4]) -> i32 {
     max_c - min_c
 }
 
+/// True for the overlay's own stroke/text colors (green safe, red mine,
+/// yellow warn) so they can be masked out of the analysis.
+#[inline]
+fn is_overlay_stroke(r: u8, g: u8, b: u8) -> bool {
+    let (r, g, b) = (r as i32, g as i32, b as i32);
+    (g > r + 40 && g > b + 40) || (r > g + 40 && r > b + 40) || (r > 150 && g > 110 && b < 130 && r - b > 60 && g - b > 50)
+}
+
 #[inline]
 fn is_black(p: [u8; 4]) -> bool {
     p[0] < 20 && p[1] < 20 && p[2] < 20
@@ -423,6 +450,24 @@ mod tests {
             }
         }
         (img, stride)
+    }
+
+    #[test]
+    fn repro_screenshot() {
+        let path = match std::env::var("SCREENSHOT") {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let data = std::fs::read(path).unwrap();
+        let (w, h) = (1000usize, 449usize);
+        let out = analyze_rgba(&data, w, h, w * 4);
+        eprintln!("REPRO boxes ({}):", out.len() / 5);
+        for chunk in out.chunks_exact(5) {
+            eprintln!(
+                "  x0={:.1} y0={:.1} w={:.1} h={:.1} code={:.2}",
+                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4]
+            );
+        }
     }
 
     #[test]
