@@ -311,6 +311,9 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
             .get(&(cx, cy))
             .copied()
             .unwrap_or((off_x + cx as f32 * tile_w_f, off_y + cy as f32 * tile_h_f));
+        // Empirical correction: on-device the drawn boxes sit one tile too far
+        // right, so shift every box exactly one tile width to the left.
+        let x0 = x0 - tile_w_f;
         let code = match verdict {
             TileVerdict::Safe => -1.0f32,
             TileVerdict::Mine => 2.0f32,
