@@ -8,7 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -20,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
@@ -40,6 +40,7 @@ class OverlayService : Service() {
     private lateinit var overlayView: OverlayView
     private lateinit var bubbleLayout: LinearLayout
     private lateinit var toggleBtn: TextView
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -95,42 +96,44 @@ class OverlayService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        overlayView.clear()
-        if (virtualDisplay != null) {
-            workerHandler.post {
-                try {
-                    updateScreenMetrics()
-                    val oldReader = imageReader
-                    val newReader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
-                    virtualDisplay?.resize(capW, capH, resources.displayMetrics.densityDpi)
-                    virtualDisplay?.surface = newReader.surface
-                    imageReader = newReader
-                    oldReader?.close()
-                } catch (_: Exception) {
-                }
-            }
+    private fun readDisplaySize(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = wm.currentWindowMetrics.bounds
+            Pair(b.width(), b.height())
+        } else {
+            val m = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(m)
+            Pair(m.widthPixels, m.heightPixels)
         }
     }
 
-    private fun updateScreenMetrics() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = wm.currentWindowMetrics.bounds
-            screenW = bounds.width()
-            screenH = bounds.height()
-        } else {
-            val metrics = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealMetrics(metrics)
-            screenW = metrics.widthPixels
-            screenH = metrics.heightPixels
-        }
+    private fun updateScreenMetrics(): Boolean {
+        val (w, h) = readDisplaySize()
+        val changed = (w != screenW || h != screenH)
+        screenW = w
+        screenH = h
         val targetMax = 1000
         val maxDim = maxOf(screenW, screenH)
         val scale = if (maxDim > targetMax) targetMax.toFloat() / maxDim else 1f
         capW = (screenW * scale).toInt().coerceAtLeast(320)
         capH = (screenH * scale).toInt().coerceAtLeast(240)
+        return changed
+    }
+
+    private fun resizeIfNeeded() {
+        if (virtualDisplay != null && updateScreenMetrics()) {
+            try {
+                overlayView.clear()
+                val oldReader = imageReader
+                val newReader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+                virtualDisplay?.resize(capW, capH, resources.displayMetrics.densityDpi)
+                virtualDisplay?.surface = newReader.surface
+                imageReader = newReader
+                oldReader?.close()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun setupOverlayCanvas() {
@@ -157,15 +160,15 @@ class OverlayService : Service() {
         toggleBtn = TextView(this).apply {
             text = "OFF"
             setTextColor(Color.LTGRAY)
-            textSize = 14f
-            setPadding(12, 6, 18, 6)
+            textSize = 13f
+            setPadding(10, 6, 16, 6)
         }
 
         val closeBtn = TextView(this).apply {
             text = "✕"
             setTextColor(Color.rgb(255, 110, 110))
             textSize = 14f
-            setPadding(12, 6, 12, 6)
+            setPadding(10, 6, 10, 6)
             setOnClickListener { stopSelf() }
         }
 
@@ -213,7 +216,7 @@ class OverlayService : Service() {
                     if (!moved) {
                         isScanning = !isScanning
                         if (isScanning) {
-                            toggleBtn.text = "ON"
+                            toggleBtn.text = "ON ..."
                             toggleBtn.setTextColor(Color.rgb(80, 240, 120))
                         } else {
                             toggleBtn.text = "OFF"
@@ -248,26 +251,35 @@ class OverlayService : Service() {
 
     private val scanLoop = object : Runnable {
         override fun run() {
-            if (isScanning) {
-                val img = try {
-                    imageReader?.acquireLatestImage()
-                } catch (_: Exception) {
-                    null
-                }
-                if (img != null) {
-                    try {
+            resizeIfNeeded()
+
+            val img = try {
+                imageReader?.acquireLatestImage()
+            } catch (_: Exception) {
+                null
+            }
+
+            if (img != null) {
+                try {
+                    if (isScanning) {
                         val plane = img.planes[0]
                         val buf = plane.buffer
                         val boxes = NativeSolver.analyzeFrame(buf, img.width, img.height, plane.rowStride)
                         val sx = screenW.toFloat() / img.width.toFloat()
                         val sy = screenH.toFloat() / img.height.toFloat()
                         overlayView.updateBoxes(boxes, sx, sy)
-                    } catch (_: Exception) {
-                    } finally {
-                        img.close()
+                        val count = boxes.size / 5
+                        val label = "ON ${img.width}x${img.height} [$count]"
+                        mainHandler.post {
+                            if (isScanning) toggleBtn.text = label
+                        }
                     }
+                } catch (_: Exception) {
+                } finally {
+                    img.close()
                 }
             }
+
             workerHandler.postDelayed(this, SCAN_INTERVAL_MS)
         }
     }
