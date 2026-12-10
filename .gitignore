@@ -1,0 +1,8 @@
+# Rust
+rust/target/
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+*.apk
