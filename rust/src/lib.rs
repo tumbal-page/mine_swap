@@ -175,20 +175,24 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
     let rows = (((hud_bottom as f32 - off_y) / tile_h_f).max(0.0)) as usize;
 
     let mut raw_cells: Vec<RawCell> = Vec::with_capacity(cols * rows);
+    let mut origins: HashMap<(i32, i32), (f32, f32)> = HashMap::with_capacity(cols * rows);
     let mut opened_lumas: Vec<f32> = Vec::new();
     let mut lums_scratch: Vec<f32> = Vec::with_capacity(tile_w_bins * tile_h_bins);
     let mut top_colored: Vec<(i32, [u8; 3])> = Vec::with_capacity(64);
 
     for r in 0..rows {
-        let y0 = (off_y + r as f32 * tile_h_f).round() as usize;
+        // Snap each row origin to the nearest horizontal grid edge so a global
+        // offset error cannot shift the whole row (or a whole tile) sideways.
+        let y0 = snap_to_edge(&edge_y, roi_y0, off_y + r as f32 * tile_h_f, tile_h_f).round() as usize;
         if y0 < hud_top || y0 + tile_h_bins > hud_bottom {
             continue;
         }
         for c in 0..cols {
-            let x0 = (off_x + c as f32 * tile_w_f).round() as usize;
+            let x0 = snap_to_edge(&edge_x, roi_x0, off_x + c as f32 * tile_w_f, tile_w_f).round() as usize;
             if x0 + tile_w_bins > max_x {
                 continue;
             }
+            origins.insert((c as i32, r as i32), (x0 as f32, y0 as f32));
 
             let mx = (tile_w_bins / 6).max(2);
             let my = (tile_h_bins / 6).max(2);
@@ -284,8 +288,10 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
         if !board.is_frontier_unknown((cx, cy)) {
             continue;
         }
-        let x0 = off_x + cx as f32 * tile_w_f;
-        let y0 = off_y + cy as f32 * tile_h_f;
+        let (x0, y0) = origins
+            .get(&(cx, cy))
+            .copied()
+            .unwrap_or((off_x + cx as f32 * tile_w_f, off_y + cy as f32 * tile_h_f));
         let code = match verdict {
             TileVerdict::Safe => -1.0f32,
             TileVerdict::Mine => 2.0f32,
@@ -299,6 +305,31 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
     }
 
     result
+}
+
+/// Snap `pos` to the strongest edge inside +/- 45% of one tile period.
+/// `profile` is indexed from absolute pixel `base` (profile[i] is pixel base+i).
+fn snap_to_edge(profile: &[f32], base: usize, pos: f32, period: f32) -> f32 {
+    if profile.is_empty() {
+        return pos;
+    }
+    let half = (period * 0.45) as i64;
+    let center = pos.round() as i64;
+    let lo = (center - half).max(base as i64);
+    let hi = (center + half).min(base as i64 + profile.len() as i64 - 1);
+    if lo > hi {
+        return pos;
+    }
+    let mut best_abs = center;
+    let mut best_v = f32::NEG_INFINITY;
+    for a in lo..=hi {
+        let v = profile[(a - base as i64) as usize];
+        if v > best_v {
+            best_v = v;
+            best_abs = a;
+        }
+    }
+    best_abs as f32
 }
 
 #[inline]
@@ -322,4 +353,94 @@ fn is_black(p: [u8; 4]) -> bool {
 fn is_sky(p: [u8; 4]) -> bool {
     let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
     b > r + 20 && b > g + 10 && b > 110 && r > 60 && r < 140
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Synthetic frame: sky background, a tile grid with dark borders, even rows
+    /// opened (light + blue "1" blob), odd rows covered (dark -> Unknown), plus
+    /// a bright vertical HUD-like distractor line inside the ROI.
+    fn frame(w: usize, h: usize, gx: usize, gy: usize, tile: usize, cols: usize, rows: usize) -> (Vec<u8>, usize) {
+        let stride = w * 4;
+        let mut img = vec![0u8; stride * h];
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * stride + x * 4;
+                img[i] = 100;
+                img[i + 1] = 150;
+                img[i + 2] = 220;
+                img[i + 3] = 255;
+            }
+        }
+        for r in 0..rows {
+            for c in 0..cols {
+                let x0 = gx + c * tile;
+                let y0 = gy + r * tile;
+                for y in y0..(y0 + tile).min(h) {
+                    for x in x0..(x0 + tile).min(w) {
+                        let i = y * stride + x * 4;
+                        let border = x == x0 || y == y0 || x == x0 + tile - 1 || y == y0 + tile - 1;
+                        let covered = r == rows - 1;
+                        let (pr, pg, pb) = if border {
+                            (70, 70, 70)
+                        } else if covered {
+                            (100, 100, 100)
+                        } else {
+                            (215, 208, 195)
+                        };
+                        img[i] = pr;
+                        img[i + 1] = pg;
+                        img[i + 2] = pb;
+                        img[i + 3] = 255;
+                    }
+                }
+            }
+        }
+        for r in 0..rows - 1 {
+            for c in 0..cols {
+                let x0 = gx + c * tile + tile / 2 - 3;
+                let y0 = gy + r * tile + tile / 2 - 3;
+                for y in y0..y0 + 6 {
+                    for x in x0..x0 + 6 {
+                        let i = y * stride + x * 4;
+                        img[i] = 30;
+                        img[i + 1] = 60;
+                        img[i + 2] = 200;
+                        img[i + 3] = 255;
+                    }
+                }
+            }
+        }
+        for y in 0..h {
+            for x in 100..104 {
+                let i = y * stride + x * 4;
+                img[i] = 240;
+                img[i + 1] = 240;
+                img[i + 2] = 240;
+                img[i + 3] = 255;
+            }
+        }
+        (img, stride)
+    }
+
+    #[test]
+    fn boxes_snap_to_true_tile_edges() {
+        let (w, h) = (800usize, 600usize);
+        let (gx, gy, tile) = (137usize, 95usize, 43usize);
+        let (cols, rows) = (10usize, 8usize);
+        let (img, stride) = frame(w, h, gx, gy, tile, cols, rows);
+        let out = analyze_rgba(&img, w, h, stride);
+        assert!(out.len() >= 5, "expected verdict boxes, got {}", out.len());
+        for chunk in out.chunks_exact(5) {
+            let (x0, y0) = (chunk[0], chunk[1]);
+            let dx = (x0 - gx as f32).rem_euclid(tile as f32);
+            let dy = (y0 - gy as f32).rem_euclid(tile as f32);
+            let ex = dx.min(tile as f32 - dx);
+            let ey = dy.min(tile as f32 - dy);
+            assert!(ex < 3.0, "box x0={x0} off grid edge by {ex}px");
+            assert!(ey < 3.0, "box y0={y0} off grid edge by {ey}px");
+        }
+    }
 }
