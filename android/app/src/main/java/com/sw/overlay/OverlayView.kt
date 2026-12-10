@@ -11,37 +11,28 @@ class OverlayView(context: Context) : View(context) {
     private var scaleX: Float = 1f
     private var scaleY: Float = 1f
 
-    private val safeFill = Paint().apply {
-        color = Color.argb(95, 0, 220, 80)
-        style = Paint.Style.FILL
-    }
     private val safeBorder = Paint().apply {
-        color = Color.argb(210, 0, 235, 90)
+        color = Color.argb(230, 0, 235, 95)
         style = Paint.Style.STROKE
-        strokeWidth = 3f
-    }
-    private val mineFill = Paint().apply {
-        color = Color.argb(110, 240, 40, 40)
-        style = Paint.Style.FILL
+        strokeWidth = 6f
+        isAntiAlias = true
     }
     private val mineBorder = Paint().apply {
-        color = Color.argb(220, 255, 50, 50)
+        color = Color.argb(235, 255, 50, 50)
         style = Paint.Style.STROKE
-        strokeWidth = 3f
-    }
-    private val warnFill = Paint().apply {
-        color = Color.argb(80, 250, 185, 20)
-        style = Paint.Style.FILL
+        strokeWidth = 6f
+        isAntiAlias = true
     }
     private val warnBorder = Paint().apply {
-        color = Color.argb(200, 250, 185, 20)
+        color = Color.argb(215, 250, 195, 20)
         style = Paint.Style.STROKE
-        strokeWidth = 2.5f
+        strokeWidth = 5f
+        isAntiAlias = true
     }
     private val textPaint = Paint().apply {
-        color = Color.WHITE
-        textSize = 24f
-        textAlign = Paint.Align.CENTER
+        color = Color.argb(230, 255, 230, 120)
+        textSize = 22f
+        textAlign = Paint.Align.LEFT
         isAntiAlias = true
         setShadowLayer(3f, 0f, 0f, Color.BLACK)
     }
@@ -60,28 +51,22 @@ class OverlayView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val pad = 4f
         var i = 0
         while (i + 4 < boxes.size) {
-            val l = boxes[i] * scaleX
-            val t = boxes[i + 1] * scaleY
-            val r = l + boxes[i + 2] * scaleX
-            val b = t + boxes[i + 3] * scaleY
+            val l = boxes[i] * scaleX + pad
+            val t = boxes[i + 1] * scaleY + pad
+            val r = boxes[i] * scaleX + boxes[i + 2] * scaleX - pad
+            val b = boxes[i + 1] * scaleY + boxes[i + 3] * scaleY - pad
             val code = boxes[i + 4]
 
             when {
-                code < 0f -> {
-                    canvas.drawRect(l, t, r, b, safeFill)
-                    canvas.drawRect(l, t, r, b, safeBorder)
-                }
-                code > 1.5f -> {
-                    canvas.drawRect(l, t, r, b, mineFill)
-                    canvas.drawRect(l, t, r, b, mineBorder)
-                }
+                code < 0f -> canvas.drawRect(l, t, r, b, safeBorder)
+                code > 1.5f -> canvas.drawRect(l, t, r, b, mineBorder)
                 else -> {
-                    canvas.drawRect(l, t, r, b, warnFill)
                     canvas.drawRect(l, t, r, b, warnBorder)
                     val pct = "${(code * 100).toInt()}%"
-                    canvas.drawText(pct, (l + r) / 2f, (t + b) / 2f + 8f, textPaint)
+                    canvas.drawText(pct, l + 6f, t + 24f, textPaint)
                 }
             }
             i += 5

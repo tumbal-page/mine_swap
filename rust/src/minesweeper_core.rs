@@ -340,7 +340,7 @@ pub fn estimate_grid_period_f32(
     min_tile_px: usize,
     max_tile_px: usize,
 ) -> Option<f32> {
-    if edge_profile.len() < max_tile_px * 2 || min_tile_px >= max_tile_px {
+    if edge_profile.len() <= max_tile_px + 8 || min_tile_px >= max_tile_px {
         return None;
     }
 

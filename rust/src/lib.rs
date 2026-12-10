@@ -63,10 +63,10 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
         [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
     }
 
-    let roi_x0 = wu * 18 / 100;
-    let roi_x1 = wu * 66 / 100;
-    let roi_y0 = hu * 18 / 100;
-    let roi_y1 = hu * 78 / 100;
+    let roi_x0 = wu * 10 / 100;
+    let roi_x1 = wu * 82 / 100;
+    let roi_y0 = hu * 12 / 100;
+    let roi_y1 = hu * 86 / 100;
 
     if roi_x1 <= roi_x0 + 2 || roi_y1 <= roi_y0 + 2 {
         return Vec::new();
@@ -92,7 +92,7 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
     }
 
     let min_tile = (hu / 28).max(16);
-    let max_tile = (hu / 6).max(min_tile + 10);
+    let max_tile = ((roi_y1 - roi_y0) * 45 / 100).max(min_tile + 10);
 
     let tile_w_f = estimate_grid_period_f32(&edge_x, min_tile, max_tile).unwrap_or(60.0);
     let tile_h_f = estimate_grid_period_f32(&edge_y, min_tile, max_tile).unwrap_or(tile_w_f);
@@ -189,7 +189,8 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
             if top_colored.len() >= 4 {
                 top_colored.sort_unstable_by(|a, b| b.0.cmp(&a.0));
                 let mut votes: HashMap<Cell, u8> = HashMap::new();
-                for &(_, rgb) in top_colored.iter().take(5) {
+                let top_k = (tile_w_bins / 8).clamp(5, 20);
+                for &(_, rgb) in top_colored.iter().take(top_k) {
                     if let Some(cell) = classify_tile_rgb(rgb[0], rgb[1], rgb[2]) {
                         *votes.entry(cell).or_insert(0) += 1;
                     }
@@ -215,7 +216,7 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
         }
     }
 
-    let unopened_threshold = if opened_lumas.len() >= 5 {
+    let unopened_threshold = if opened_lumas.len() >= 2 {
         opened_lumas.sort_unstable_by(|a, b| a.total_cmp(b));
         opened_lumas[opened_lumas.len() / 2] - 6.0
     } else {
