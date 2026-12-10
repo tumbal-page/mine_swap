@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -22,7 +23,6 @@ import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -49,7 +49,7 @@ class OverlayService : Service() {
     private lateinit var workerHandler: Handler
 
     @Volatile
-    private var isScanning = true
+    private var isScanning = false
     private var screenW = 1280
     private var screenH = 720
     private var capW = 960
@@ -95,6 +95,44 @@ class OverlayService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        overlayView.clear()
+        if (virtualDisplay != null) {
+            workerHandler.post {
+                try {
+                    updateScreenMetrics()
+                    val oldReader = imageReader
+                    val newReader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+                    virtualDisplay?.resize(capW, capH, resources.displayMetrics.densityDpi)
+                    virtualDisplay?.surface = newReader.surface
+                    imageReader = newReader
+                    oldReader?.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun updateScreenMetrics() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.currentWindowMetrics.bounds
+            screenW = bounds.width()
+            screenH = bounds.height()
+        } else {
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(metrics)
+            screenW = metrics.widthPixels
+            screenH = metrics.heightPixels
+        }
+        val targetMax = 1000
+        val maxDim = maxOf(screenW, screenH)
+        val scale = if (maxDim > targetMax) targetMax.toFloat() / maxDim else 1f
+        capW = (screenW * scale).toInt().coerceAtLeast(320)
+        capH = (screenH * scale).toInt().coerceAtLeast(240)
+    }
+
     private fun setupOverlayCanvas() {
         overlayView = OverlayView(this)
         val params = WindowManager.LayoutParams(
@@ -117,8 +155,8 @@ class OverlayService : Service() {
         }
 
         toggleBtn = TextView(this).apply {
-            text = "ON"
-            setTextColor(Color.rgb(80, 240, 120))
+            text = "OFF"
+            setTextColor(Color.LTGRAY)
             textSize = 14f
             setPadding(12, 6, 18, 6)
         }
@@ -192,40 +230,19 @@ class OverlayService : Service() {
         wm.addView(bubbleLayout, params)
     }
 
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
-        super.onConfigurationChanged(newConfig)
-        if (projection != null) {
-            virtualDisplay?.release()
-            imageReader?.close()
-            overlayView.clear()
-            startCapture()
-        }
-    }
-
     private fun startCapture() {
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.getRealMetrics(metrics)
-        screenW = metrics.widthPixels
-        screenH = metrics.heightPixels
-
-        val targetW = 1000
-        val scale = if (screenW > targetW) targetW.toFloat() / screenW else 1f
-        capW = (screenW * scale).toInt().coerceAtLeast(320)
-        capH = (screenH * scale).toInt().coerceAtLeast(240)
-
+        updateScreenMetrics()
         imageReader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
         virtualDisplay = projection?.createVirtualDisplay(
             "SWCapture",
             capW,
             capH,
-            metrics.densityDpi,
+            resources.displayMetrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface,
             null,
             workerHandler
         )
-
         workerHandler.post(scanLoop)
     }
 
@@ -245,6 +262,7 @@ class OverlayService : Service() {
                         val sx = screenW.toFloat() / img.width.toFloat()
                         val sy = screenH.toFloat() / img.height.toFloat()
                         overlayView.updateBoxes(boxes, sx, sy)
+                    } catch (_: Exception) {
                     } finally {
                         img.close()
                     }
