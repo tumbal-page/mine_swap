@@ -15,17 +15,17 @@ struct RawCell {
 
 #[no_mangle]
 pub extern "system" fn Java_com_sw_overlay_NativeSolver_analyzeFrame<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     buffer: JByteBuffer<'local>,
     width: jint,
     height: jint,
     row_stride: jint,
 ) -> jfloatArray {
-    let empty = || env.new_float_array(0).unwrap();
+    let empty = |e: &JNIEnv| e.new_float_array(0).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut());
 
     if width <= 0 || height <= 0 || row_stride < width * 4 {
-        return empty();
+        return empty(&env);
     }
 
     let ptr = match env.get_direct_buffer_address(&buffer) {
@@ -41,7 +41,7 @@ pub extern "system" fn Java_com_sw_overlay_NativeSolver_analyzeFrame<'local>(
     let hu = height as usize;
     let stride = row_stride as usize;
     if cap < stride * (hu - 1) + wu * 4 {
-        return empty();
+        return empty(&env);
     }
 
     let pixels = unsafe { std::slice::from_raw_parts(ptr, cap) };
@@ -52,7 +52,7 @@ pub extern "system" fn Java_com_sw_overlay_NativeSolver_analyzeFrame<'local>(
             let _ = env.set_float_array_region(&arr, 0, &out);
             arr.into_raw()
         }
-        Err(_) => empty(),
+        Err(_) => empty(&env),
     }
 }
 
