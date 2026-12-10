@@ -181,7 +181,7 @@ fn analyze_rgba(pixels: &[u8], wu: usize, hu: usize, stride: usize) -> Vec<f32> 
                 }
             }
 
-            if total == 0 || sky_or_black * 100 / total > 25 || lums_scratch.is_empty(&env) {
+            if total == 0 || sky_or_black * 100 / total > 25 || lums_scratch.is_empty() {
                 continue;
             }
 
